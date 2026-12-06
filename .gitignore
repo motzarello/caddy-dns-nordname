@@ -1,0 +1,13 @@
+# Binaries built locally with xcaddy
+/caddy
+/caddy.exe
+
+# Local environment files: never commit API keys
+.env
+*.env
+!examples/.env.example
+
+# Editors and OS files
+.idea/
+.vscode/
+.DS_Store

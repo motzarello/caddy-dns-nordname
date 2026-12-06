@@ -1,0 +1,25 @@
+# One wildcard certificate for every subdomain of example.com.
+#
+# Start with the Let's Encrypt staging CA (the "ca" line). When the logs say
+# "certificate obtained successfully", remove that line and restart Caddy:
+#   docker restart caddy
+# A reload is not enough: Caddy keeps the staging certificate in memory.
+
+*.example.com {
+	tls {
+		dns nordname {
+			api_token {env.NORDNAME_API_TOKEN}
+		}
+		propagation_timeout 10m
+		ca https://acme-staging-v02.api.letsencrypt.org/directory
+	}
+
+	@app host app.example.com
+	handle @app {
+		reverse_proxy app:8080
+	}
+
+	handle {
+		abort
+	}
+}

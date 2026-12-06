@@ -1,0 +1,167 @@
+name: Image
+
+# Publishes ghcr.io/<owner>/caddy-dns-nordname with tags that follow Caddy:
+#   2.11.9  the exact Caddy version
+#   2.11    the newest build of that minor version
+#   latest  the newest Caddy release
+#
+# Every day the workflow checks the latest Caddy release and builds it if the
+# image does not exist yet. A change to the module on main rebuilds the current
+# version, so the same tag then points to a build with the new module code.
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  push:
+    branches: [main]
+    paths:
+      - "**.go"
+      - "go.mod"
+      - "go.sum"
+      - "Dockerfile"
+  workflow_dispatch:
+    inputs:
+      caddy_version:
+        description: "Caddy version to build, e.g. 2.11.9 (empty = latest release)"
+        required: false
+      force:
+        description: "Rebuild even if the image already exists"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Decide what to build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      image: ${{ steps.decide.outputs.image }}
+      version: ${{ steps.decide.outputs.version }}
+      minor: ${{ steps.decide.outputs.minor }}
+      is_latest: ${{ steps.decide.outputs.is_latest }}
+      build: ${{ steps.decide.outputs.build }}
+    steps:
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.caddy_version }}
+          INPUT_FORCE: ${{ inputs.force }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          latest="$(gh release view --repo caddyserver/caddy --json tagName --jq .tagName)"
+          latest="${latest#v}"
+          version="${INPUT_VERSION:-$latest}"
+          version="${version#v}"
+
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$version' is not a Caddy version like 2.11.9"
+            exit 1
+          fi
+
+          build=false
+          if [[ "$EVENT" == "push" || "${INPUT_FORCE:-false}" == "true" ]]; then
+            build=true
+          elif ! docker manifest inspect "$image:$version" > /dev/null 2>&1; then
+            build=true
+          fi
+
+          {
+            echo "image=$image"
+            echo "version=$version"
+            echo "minor=${version%.*}"
+            echo "is_latest=$([[ "$version" == "$latest" ]] && echo true || echo false)"
+            echo "build=$build"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Latest Caddy: $latest. Requested: $version. Build: $build."
+
+  build:
+    name: Build and publish
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Test the module
+        run: go test -count=1 ./...
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build for linux/amd64 to test it
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: caddy-dns-nordname:test
+          build-args: CADDY_VERSION=${{ needs.check.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Check the Caddy version and the module
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker run --rm caddy-dns-nordname:test caddy version | grep -q "^v${VERSION} "
+          docker run --rm caddy-dns-nordname:test caddy list-modules | grep -Eq '^\s*dns\.providers\.nordname\s*$'
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ needs.check.outputs.image }}
+          tags: |
+            type=raw,value=${{ needs.check.outputs.version }}
+            type=raw,value=${{ needs.check.outputs.minor }},enable=${{ needs.check.outputs.is_latest }}
+            type=raw,value=latest,enable=${{ needs.check.outputs.is_latest }}
+          labels: |
+            org.opencontainers.image.title=caddy-dns-nordname
+            org.opencontainers.image.description=Caddy with the NordName DNS module for the ACME DNS-01 challenge
+            org.opencontainers.image.version=${{ needs.check.outputs.version }}
+
+      - name: Build and push linux/amd64 and linux/arm64
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: CADDY_VERSION=${{ needs.check.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: true
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

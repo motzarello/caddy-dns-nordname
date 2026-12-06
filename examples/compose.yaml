@@ -1,0 +1,14 @@
+services:
+  caddy:
+    image: ghcr.io/motzarello/caddy-dns-nordname:2.11.9
+    container_name: caddy
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data:/data
+      - ./config:/config
