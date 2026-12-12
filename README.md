@@ -15,7 +15,8 @@ The repository contains:
 | `nordname/` | A [libdns](https://github.com/libdns/libdns) provider for the NordName DNS API v3 |
 | `module.go` | The Caddy module `dns.providers.nordname` |
 | `Dockerfile` | Caddy with the module built in |
-| `.github/workflows/image.yml` | Publishes the image to `ghcr.io/motzarello/caddy-dns-nordname` for every Caddy release |
+| `.github/workflows/image.yml` | Publishes the image to `ghcr.io/motzarello/caddy-dns-nordname` for every Caddy release, and rebuilds it weekly |
+| `.github/workflows/vulncheck.yml` | Scans the published Caddy binary with govulncheck every week |
 
 ## Before you start: the NordName side
 
@@ -35,7 +36,8 @@ certificate-expiry alert in your monitoring to notice it.
 
 ## Use the Docker image
 
-The image is the official `caddy` image with the module added; nothing else changes.
+The image is the official `caddy` image with the module added and the Alpine packages upgraded
+to their latest security fixes; nothing else changes.
 
 | Tag | Content |
 | --- | --- |
@@ -191,8 +193,18 @@ release and, if the matching tag does not exist yet, it:
 4. publishes the image for `linux/amd64` and `linux/arm64`, with an SBOM and build provenance.
 
 A change to the module on `main` rebuilds the current Caddy version, so the same tag then points
-to a build with the new module code. The image labels record the source commit
-(`org.opencontainers.image.revision`).
+to a build with the new module code. Every Monday the workflow also rebuilds the current version,
+with fresh base images and `apk upgrade`, so security fixes of Alpine reach the image without
+waiting for the next Caddy release. The image labels record the source commit
+(`org.opencontainers.image.revision`), and the SBOM lists the packages of each build.
+
+The official builder image follows the patch releases of its Go series, so the weekly rebuild
+also picks up Go security fixes. The `golang.org/x` modules have a minimum version in `go.mod`,
+and Dependabot proposes new versions of them.
+
+The [`vulncheck`](.github/workflows/vulncheck.yml) workflow scans the Caddy binary of the
+published image with [govulncheck](https://go.dev/doc/security/vuln/) every week. It reports only
+vulnerabilities in functions that the binary actually contains.
 
 ## Use the libdns provider in Go
 

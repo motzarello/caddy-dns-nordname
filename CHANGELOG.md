@@ -8,6 +8,19 @@ Image tags follow the Caddy version they contain, not the module version.
 
 ## [Unreleased]
 
+### Changed
+
+- The image runs `apk upgrade` on top of the official `caddy` image and sets
+  `cap_net_bind_service` on the binary, as the official image does.
+- The current Caddy version is rebuilt every Monday, so Alpine and Go security
+  fixes reach the image between Caddy releases.
+- Dependabot also proposes new versions of the `golang.org/x` modules.
+
+### Added
+
+- `vulncheck` workflow: scans the Caddy binary of the published image with
+  govulncheck every week.
+
 ## [0.1.0] - 2026-12-06
 
 ### Added
