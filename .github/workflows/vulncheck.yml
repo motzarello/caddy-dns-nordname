@@ -3,8 +3,14 @@ name: Vulncheck
 # Scans the Caddy binary of the published image with govulncheck.
 #
 # govulncheck reports a vulnerability only if the binary contains a function
-# that the vulnerability affects, not just a vulnerable module. A failed run
-# means there is something to act on, and GitHub sends you an email.
+# that the vulnerability affects, not just a vulnerable module.
+#
+# The run fails, and GitHub sends you an email, only when you can act on a
+# finding: a fix exists in the Go standard library (it arrives with the weekly
+# rebuild) or in a golang.org/x module (Dependabot raises it in go.mod).
+# Findings in other modules arrive with the next Caddy release, and findings
+# without a fix cannot be acted on: both are listed in the run summary, and
+# the run stays green.
 #
 # It runs every Tuesday, the day after the weekly rebuild, and on demand
 # (Actions -> Vulncheck -> Run workflow), for example after an update.
@@ -46,5 +52,39 @@ jobs:
           docker rm "$id" > /dev/null
           docker run --rm --platform linux/amd64 --entrypoint caddy "$image" version
 
-      - name: Run govulncheck
-        run: govulncheck -mode=binary ./caddy
+      - name: Full report
+        # Every finding, for reading. This step never fails the run.
+        run: govulncheck -mode=binary ./caddy || true
+
+      - name: Check for findings you can act on
+        run: |
+          set -euo pipefail
+          govulncheck -mode=binary -format json ./caddy > report.json
+
+          # One line per finding that affects a function in the binary:
+          # module, vulnerability, version with the fix ("none" if there is none).
+          jq -r '
+            select(.finding) | .finding
+            | select(.trace[0].function != null)
+            | "\(.trace[0].module) \(.osv) \(.fixed_version // "none")"
+          ' report.json | sort -u > findings.txt
+
+          grep -E '^(stdlib|golang\.org/x/)' findings.txt | grep -v ' none$' > act.txt || true
+          grep -v -x -F -f act.txt findings.txt > wait.txt || true
+
+          {
+            echo "## Vulncheck"
+            echo
+            echo "### To act on (fix available in Go or golang.org/x)"
+            if [ -s act.txt ]; then sed 's/^/- /' act.txt; else echo "Nothing."; fi
+            echo
+            echo "### Waiting for a Caddy release or for a fix"
+            if [ -s wait.txt ]; then sed 's/^/- /' wait.txt; else echo "Nothing."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -s act.txt ]; then
+            echo "::error::Fixes available for the findings listed in the summary."
+            cat act.txt
+            exit 1
+          fi
+          echo "No findings you can act on."
