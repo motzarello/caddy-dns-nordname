@@ -8,10 +8,13 @@ name: Image
 # Every day the workflow checks the latest Caddy release and builds it if the
 # image does not exist yet. A change to the module on main rebuilds the current
 # version, so the same tag then points to a build with the new module code.
+# Every Monday it rebuilds the current version anyway, to pick up the security
+# fixes of the base image and of Alpine published since the last build.
 
 on:
   schedule:
-    - cron: "23 5 * * *"
+    - cron: "23 5 * * *"   # daily: new Caddy release?
+    - cron: "47 4 * * 1"   # weekly: rebuild with fresh Alpine packages
   push:
     branches: [main]
     paths:
@@ -63,6 +66,7 @@ jobs:
           INPUT_VERSION: ${{ inputs.caddy_version }}
           INPUT_FORCE: ${{ inputs.force }}
           EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
         run: |
           set -euo pipefail
 
@@ -79,6 +83,8 @@ jobs:
 
           build=false
           if [[ "$EVENT" == "push" || "${INPUT_FORCE:-false}" == "true" ]]; then
+            build=true
+          elif [[ "$EVENT" == "schedule" && "$SCHEDULE" == "47 4 * * 1" ]]; then
             build=true
           elif ! docker manifest inspect "$image:$version" > /dev/null 2>&1; then
             build=true
@@ -118,9 +124,12 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
+          pull: true
           load: true
           tags: caddy-dns-nordname:test
           build-args: CADDY_VERSION=${{ needs.check.outputs.version }}
+          # apk upgrade must really run: never reuse the final stage from cache.
+          no-cache-filters: final
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -157,6 +166,8 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
+          # Same base images as the test build: amd64 comes from its cache.
+          pull: true
           push: true
           build-args: CADDY_VERSION=${{ needs.check.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}

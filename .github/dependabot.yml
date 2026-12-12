@@ -1,9 +1,21 @@
 version: 2
 updates:
+  # Go modules. Besides the direct dependencies (Caddy, libdns), the
+  # golang.org/x modules too: Caddy pulls them in indirectly, and they hold the
+  # HTTP/2 and crypto code. Their versions in go.mod are the minimum that goes
+  # into the binary. Other indirect modules follow Caddy's own choices, because
+  # some of them (quic-go) can break the build if raised on their own.
   - package-ecosystem: gomod
     directory: /
     schedule:
       interval: weekly
+    allow:
+      - dependency-type: direct
+      - dependency-name: "golang.org/x/*"
+    groups:
+      golang-x:
+        patterns:
+          - "golang.org/x/*"
 
   - package-ecosystem: github-actions
     directory: /
